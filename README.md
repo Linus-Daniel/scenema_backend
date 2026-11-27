@@ -2,6 +2,8 @@
 
 Use Node.js 22, npm 10, and a running MongoDB. From this directory run `npm ci`, set the variables below in the environment or `.env`, then run `npm start`. `npm run dev` enables file watching. `GET /api/health` is available after database initialization.
 
+On Render, connect the standalone `scenema_backend` repository and leave **Root Directory** blank. Set **Build Command** to `npm ci`, **Start Command** to `npm start`, and **Health Check Path** to `/api/health`. The backend uses the committed `package-lock.json`; neither command should invoke Yarn.
+
 | Variable | Purpose |
 | --- | --- |
 | `MONGO_URI` | Required. Use a dedicated database, e.g. `mongodb://127.0.0.1:27017/watchparty`. |
