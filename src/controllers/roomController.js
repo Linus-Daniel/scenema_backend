@@ -1,190 +1,23 @@
-const Room = require("../models/Room");
-const User = require("../models/User");
-const { generateRoomId } = require("../utils/helpers");
+const Room = require('../models/Room');
+const rooms = require('../services/room');
 
-// Create a new room
-exports.createRoom = async (req, res) => {
-  try {
-    const { userId, roomName,videoUrl } = req.body;
-    const roomId = generateRoomId();
-
-    const room = new Room({
-      roomId,
-      roomName,
-      videoUrl,
-      creator: userId,
-      participants: [userId],
-    });
-
-    await room.save();
-
-    // Add room to user's rooms
-    await User.findByIdAndUpdate(userId, {
-      $push: { rooms: room._id },
-    });
-
-    res.status(201).json({
-      success: true,
-      room,
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-};
-
-// Get room details
-exports.getRoom = async (req, res) => {
-  try {
-    const { roomId } = req.params;
-    console.log(roomId);
-    const room = await Room.findOne({ roomId })
-      .populate("creator", "username avatar")
-      .populate("participants", "username avatar");
-
-    if (!room) {
-      return res.status(404).json({
-        success: false,
-        message: "Room not found",
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      room,
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-};
-
-// Update room video
-exports.updateRoomVideo = async (req, res) => {
-  try {
-    const { roomId } = req.params;
-    const { videoUrl } = req.body;
-
-    const room = await Room.findOneAndUpdate(
-      { roomId },
-      { videoUrl, currentTime: 0, isPlaying: false },
-      { new: true }
-    );
-
-    if (!room) {
-      return res.status(404).json({
-        success: false,
-        message: "Room not found",
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      room,
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-};
-
-// Delete room
-exports.deleteRoom = async (req, res) => {
-  try {
-    const { roomId } = req.params;
-    const room = await Room.findOneAndDelete({ roomId });
-
-    if (!room) {
-      return res.status(404).json({
-        success: false,
-        message: "Room not found",
-      });
-    }
-
-    // Remove room from users' rooms
-    await User.updateMany(
-      { _id: { $in: room.participants } },
-      { $pull: { rooms: room._id } }
-    );
-
-    // Delete all messages in the room
-    await Message.deleteMany({ roomId });
-
-    res.status(200).json({
-      success: true,
-      message: "Room deleted successfully",
-    });
-  } catch (err) {
-    res.status(500).json({
-      success: false,
-      message: err.message,
-    });
-  }
-};
-
-
-
-// Get all rooms for the current user
-exports.getAllUserRooms = async (req, res) => {
-    try {
-      const user = await User.findById(req.params.userId)
-        .select('-password')
-        .populate('rooms'); // Assuming you have a 'rooms' reference in your User model
-  
-      if (!user) {
-        return res.status(404).json({
-          success: false,
-          message: 'User not found',
-        });
-      }
-  
-      res.status(200).json({
-        success: true,
-        rooms: user.rooms || [], // Return empty array if no rooms exist
-      });
-    } catch (err) {
-      res.status(500).json({
-        success: false,
-        message: err.message,
-      });
-    }
-  };
-
-  exports.joinRoom = async (req, res) => {
-    try {
-      const userId = req.user.id;
-      const { roomId } = req.params;
-      console.log(roomId)
-  
-      // Find the room by your custom roomId field
-      const room = await Room.findOne({ roomId });
-      if (!room) {
-        return res.status(404).json({ success: false, message: "Room not found" });
-      }
-  
-      // Add user to participants if not already there
-      if (!room.participants.includes(userId)) {
-        room.participants.push(userId);
-        await room.save();
-      }
-  
-      // Find user by default _id (assuming you use Mongo default _id)
-      const user = await User.findById(userId);
-      if (!user.rooms.includes(room._id)) {
-        user.rooms.push(room._id); // add the Mongo ObjectId of the room, not roomId string
-        await user.save();
-      }
-  
-      res.status(200).json({ success: true, message: 'Joined room successfully', room });
-    } catch (err) {
-      console.error(err);
-      res.status(500).json({ success: false, message: err.message });
-    }
-  };
-  
+const route = handler => (req, res, next) => handler(req, res).catch(next);
+exports.createRoom = route(async (req, res) => res.status(201).json({ room: await rooms.create(req.user._id, req.body) }));
+exports.joinRoom = route(async (req, res) => {
+  await rooms.join(req.params.roomId, req.user._id, req.body.passcode);
+  res.json({ room: { roomId: req.params.roomId } });
+});
+exports.getRoom = route(async (req, res) => res.json({ room: await rooms.member(req.params.roomId, req.user._id) }));
+exports.getAllUserRooms = route(async (req, res) => {
+  if (req.params.userId && req.params.userId !== req.user.id) throw rooms.fail(403, 'Only your own rooms are available');
+  res.json({ rooms: await Room.find({ ...rooms.active(), participants: req.user._id }).select('roomId roomName').sort({ createdAt: -1 }).lean() });
+});
+exports.deleteRoom = route(async (req, res) => {
+  await rooms.remove(req.params.roomId, req.user._id, req.app.locals.closeRoom);
+  res.sendStatus(204);
+});
+exports.updateRoomVideo = route(async (req, res) => {
+  const state = await rooms.control(req.params.roomId, req.user._id, { action: 'source', url: req.body.videoUrl });
+  req.app.locals.broadcastPlayback?.(state);
+  res.json({ state });
+});

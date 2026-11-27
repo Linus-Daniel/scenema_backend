@@ -1,81 +1,39 @@
-require("dotenv").config()
-const socketio = require('socket.io');
+const { Server } = require('socket.io');
 const { authenticateSocket } = require('../utils/auth');
-const { initializeSocketEvents } = require('../services/socket');
-const { handleWebRTCSignaling } = require('../services/webrtc');
-const Room = require('../models/Room');
-const Message = require('../models/Message');
+const { channel, bindRoom, leaveRoom } = require('../services/socket');
+const origins = require('./origins');
 
-const initializeSocket = (server) => {
-  const io = socketio(server, {
-    cors: {
-      origin:"https://scenema.vercel.app",
-      credentials: true,
-      methods: ['GET', 'POST'],
-    },
-  });
-
-  // Socket.IO authentication middleware
+function initializeSocket(server, app) {
+  const io = new Server(server, { cors: origins, maxHttpBufferSize: 128 * 1024 });
   io.use(authenticateSocket);
-
-  io.on('connection', (socket) => {
-    console.log(`New socket connection: ${socket.id} from user ${socket.userId}`);
-
-    // Join room
-    socket.on('join-room', async (roomId) => {
-      try {
-        const room = await Room.findOne({ roomId });
-        if (!room) {
-          throw new Error('Room not found');
-        }
-
-        socket.join(roomId);
-        console.log(`User ${socket.userId} joined room ${roomId}`);
-
-        // Add user to room participants if not already there
-        if (!room.participants.includes(socket.userId)) {
-          room.participants.push(socket.userId);
-          await room.save();
-        }
-
-        // Notify others in the room
-        socket.to(roomId).emit('user-joined', socket.userId);
-
-        // Send current video state to the new user
-        socket.emit('video-state', {
-          isPlaying: room.isPlaying,
-          currentTime: room.currentTime,
-          videoUrl: room.videoUrl,
-        });
-
-        // Send chat history
-        const messages = await Message.find({ roomId })
-          .sort({ timestamp: 1 })
-          .populate('sender', 'username avatar');
-        socket.emit('chat-history', messages);
-      } catch (err) {
-        console.error(err);
-        socket.emit('error', err.message);
-      }
-    });
-
-    // Leave room
-    socket.on('leave-room', (roomId) => {
-      socket.leave(roomId);
-      socket.to(roomId).emit('user-left', socket.userId);
-    });
-
-    // Initialize socket event handlers
-    initializeSocketEvents(socket, io);
-    handleWebRTCSignaling(socket, io);
-
-    // Disconnect
-    socket.on('disconnect', () => {
-      console.log(`Socket disconnected: ${socket.id}`);
-    });
+  io.on('connection', socket => {
+    let timer;
+    function expire() {
+      const remaining = socket.data.tokenExpires - Date.now();
+      if (remaining > 0) timer = setTimeout(expire, Math.min(remaining, 2147483647)).unref();
+      else { socket.emit('session:expired'); socket.disconnect(true); }
+    }
+    expire();
+    socket.once('disconnect', () => clearTimeout(timer));
+    bindRoom(socket, io);
   });
-
+  app.locals.closeRoom = roomId => {
+    io.to(channel(roomId)).emit('room:closed', { roomId });
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.roomId === roomId || socket.data.pendingRoom === roomId) leaveRoom(socket);
+    }
+  };
+  app.locals.broadcastPlayback = state => io.to(channel(state.roomId)).emit('playback:state', state);
+  app.locals.onlineMembers = roomId => new Set(Array.from(io.sockets.adapter.rooms.get(channel(roomId)) || [], id => io.sockets.sockets.get(id)?.userId));
+  app.locals.hostChanged = (roomId, hostId) => io.to(channel(roomId)).emit('room:host', { roomId, hostId });
+  app.locals.memberLeft = (roomId, userId) => {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.userId === userId && [socket.data.roomId, socket.data.pendingRoom].includes(roomId)) {
+        socket.emit('room:closed', { roomId }); leaveRoom(socket);
+      }
+    }
+  };
   return io;
-};
+}
 
 module.exports = { initializeSocket };

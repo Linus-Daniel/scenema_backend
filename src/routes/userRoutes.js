@@ -7,8 +7,8 @@ const {
 } = require('../controllers/userController');
 const { protect } = require('../utils/auth');
 
-router.get('/:userId', protect, getUserProfile);
+router.get('/:userId', protect, (req, res, next) => req.params.userId === req.user.id ? next() : res.sendStatus(403), getUserProfile);
 router.put('/profile', protect, updateUserProfile);
-router.get('/rooms/all', protect, getUserRooms);
+router.get('/rooms/all', protect, require('../controllers/roomController').getAllUserRooms);
 
 module.exports = router;

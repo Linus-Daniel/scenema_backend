@@ -11,6 +11,7 @@ const {
 const { protect } = require('../utils/auth');
 
 router.post('/', protect, createRoom);
+router.get('/', protect, getAllUserRooms);
 router.get('/user/:userId', protect, getAllUserRooms);
 router.post('/:roomId/join', protect, joinRoom);
 router.get('/:roomId', protect, getRoom);

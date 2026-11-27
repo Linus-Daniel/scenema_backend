@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 exports.register = async (req, res) => {
   try {
     const { name, email, password } = req.body;
+    if (typeof name !== 'string' || !name.trim() || typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password || Buffer.byteLength(password) > 72) return res.status(400).json({ message: 'Enter a name, email and password (up to 72 bytes)' });
 
     // Check if user already exists
     let user = await User.findOne({ email });
@@ -33,15 +34,15 @@ exports.register = async (req, res) => {
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRE }
+      { expiresIn: process.env.JWT_EXPIRE || '1d' }
     );
 
     res.status(201).json({
       success: true,
       token,
       user: {
-        id: user._id,
-        username: user.username,
+        _id: user._id,
+        name: user.name,
         email: user.email,
         avatar: user.avatar,
       },
@@ -58,6 +59,7 @@ exports.register = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
+    if (typeof email !== 'string' || typeof password !== 'string') return res.status(400).json({ message: 'Enter an email and password' });
 
     // Check if user exists
     const user = await User.findOne({ email });
@@ -81,15 +83,15 @@ exports.login = async (req, res) => {
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
-      { expiresIn: process.env.JWT_EXPIRE }
+      { expiresIn: process.env.JWT_EXPIRE || '1d' }
     );
 
     res.status(200).json({
       success: true,
       token,
       user: {
-        id: user._id,
-        username: user.name,
+        _id: user._id,
+        name: user.name,
         email: user.email,
         avatar: user.avatar,
       },
@@ -105,7 +107,7 @@ exports.login = async (req, res) => {
 // Get current user
 exports.getMe = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select('-password');
+    const user = req.user;
 
     res.status(200).json({
       success: true,

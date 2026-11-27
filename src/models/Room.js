@@ -20,6 +20,13 @@ const roomSchema = new mongoose.Schema({
     default: '',
     required: true,
   },
+  isPrivate: { type: Boolean, default: false },
+  allowGuestViewers: { type: Boolean, default: false },
+  guestSeats: { type: [new mongoose.Schema({ id: String, until: Date }, { _id: false })], select: false, default: [] },
+  passcodeHash: { type: String, select: false },
+  maxParticipants: { type: Number, min: 2, max: 50, default: 10 },
+  deleting: { type: Boolean, default: false },
+  revision: { type: Number, default: 0 },
   isPlaying: {
     type: Boolean,
     default: false,
@@ -39,10 +46,11 @@ const roomSchema = new mongoose.Schema({
   createdAt: {
     type: Date,
     default: Date.now,
-    expires: 43200, // Room expires after 12 hours (in seconds)
   },
 }, {
   timestamps: true,
 });
 
+roomSchema.index({ createdAt: 1, deleting: 1 });
+roomSchema.index({ participants: 1 });
 module.exports = mongoose.model('Room', roomSchema);

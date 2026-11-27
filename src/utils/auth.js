@@ -22,7 +22,8 @@ exports.protect = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = await User.findById(decoded.id);
+    req.user = await User.findById(decoded.id).select('-password');
+    if (!req.user) return res.sendStatus(401);
     next();
   } catch (err) {
     return res.status(401).json({
@@ -33,8 +34,8 @@ exports.protect = async (req, res, next) => {
 };
 
 // Socket.IO authentication middleware
-exports.authenticateSocket = (socket, next) => {
-  const token = socket.handshake.auth.token || socket.handshake.query.token;
+exports.authenticateSocket = async (socket, next) => {
+  const token = socket.handshake.auth?.token;
   
   if (!token) {
     return next(new Error('Authentication error'));
@@ -42,7 +43,11 @@ exports.authenticateSocket = (socket, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    socket.userId = decoded.id;
+    const user = await User.findById(decoded.id).select('name');
+    if (!user) return next(new Error('Authentication error'));
+    socket.userId = user.id;
+    socket.data.name = user.name;
+    socket.data.tokenExpires = decoded.exp * 1000;
     next();
   } catch (err) {
     return next(new Error('Authentication error'));
